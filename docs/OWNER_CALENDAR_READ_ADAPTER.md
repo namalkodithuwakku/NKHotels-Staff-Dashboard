@@ -1,0 +1,3 @@
+# Staged Owner calendar read adapter
+
+Endpoint /api/owner-calendar/shared is disabled unless NKH_OWNER_CALENDAR_READ_ENABLED=true. Requires server relay key and hashed active session with explicit property grant. Only data action is implemented; all mutations fail closed. Do not enable Owner transport yet because it routes mutations too. Verify exact legacy dashboard/client/settings shapes, booking IDs, date formatting, group allocations crossing years, pagination and response size against real fixtures. Session provisioning/revocation, write adapter, full migration and projection worker remain pending. No live activation.
