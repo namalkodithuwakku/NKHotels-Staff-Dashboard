@@ -1,0 +1,3 @@
+# Staged native booking group RPC
+
+Service-only create/edit primitive, with property lock, expected snapshot check, allocation overlap validation, atomic replacement and audit event. Caller must authenticate, authorize property and role, normalize inputs, preserve IDs and creation metadata from trusted records, and provide exact expected snapshot sorted by ID. Do not expose directly to clients. Existing Staff routes bypass this RPC; concurrency guarantees require all writers to participate or a tested database constraint. Cancellation, room status, projection worker, migration and Owner adapter remain pending. Test on a disposable database before applying. No production route changes.
