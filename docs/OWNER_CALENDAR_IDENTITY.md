@@ -1,0 +1,3 @@
+# Owner Portal identity foundation
+
+No credentials are copied. All accounts default disabled; every role requires explicit property grants. Sessions store SHA-256 hashes of high-entropy tokens, with expiry and revocation. The service-only authorization function checks current account status, grant, property status and native calendar mode. The API must hash tokens server-side and separately enforce action-specific roles. Legacy login, resume and logout are not yet connected: implement a trusted server-to-server identity bridge, synchronized revocation and account changes before enabling transport. Never accept identity assertions from browser input. No production configuration or migration applied.
