@@ -12,6 +12,10 @@ export async function POST(request: NextRequest) {
     const mode = input.mode === "supabase" ? "supabase" : "google_sheet";
     if (!propertyId) return NextResponse.json({ error: "Property is required." }, { status: 400 });
 
+    if (process.env.NKH_DATABASE_FIRST_MIGRATION_LOCK === "true") {
+      return NextResponse.json({ error: "Calendar source changes are locked during database-first migration." }, { status: 409 });
+    }
+
     if (mode === "supabase") {
       const roomTypes = await supabaseAdmin<RoomType[]>(
         `nkh_room_types?property_id=eq.${encodeURIComponent(propertyId)}&is_active=eq.true&select=id,room_code,room_name,room_count,room_names,display_order&order=display_order.asc`
