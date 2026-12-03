@@ -74,6 +74,17 @@ export async function POST(request: NextRequest) {
       }))
       .filter(booking => booking.source_key && booking.room_name && /^\d{4}-\d{2}-\d{2}$/.test(booking.check_in) && /^\d{4}-\d{2}-\d{2}$/.test(booking.check_out) && booking.check_out > booking.check_in);
 
+    if (process.env.NKH_ATOMIC_SHEET_SYNC === "true") {
+      if (!Array.isArray(input.rooms) || !Array.isArray(input.bookings) ||
+          rooms.length !== input.rooms.length || bookings.length !== input.bookings.length || !rooms.length) {
+        return NextResponse.json({ error: "Incomplete or invalid calendar snapshot." }, { status: 400 });
+      }
+      await supabaseAdmin("rpc/nkh_replace_sheet_calendar", {
+        method: "POST", body: { p_property_id: propertyId, p_rooms: rooms, p_bookings: bookings },
+      });
+      return NextResponse.json({ success: true, rooms: rooms.length, bookings: bookings.length });
+    }
+
     await Promise.all([
       supabaseAdmin(`nkh_calendar_rooms?property_id=eq.${encodeURIComponent(propertyId)}`, { method: "DELETE", prefer: "return=minimal" }),
       supabaseAdmin(`nkh_calendar_bookings?property_id=eq.${encodeURIComponent(propertyId)}`, { method: "DELETE", prefer: "return=minimal" }),
