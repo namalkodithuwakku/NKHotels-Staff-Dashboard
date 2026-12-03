@@ -20,6 +20,10 @@ export async function PATCH(request: NextRequest) {
     if (properties[0]?.calendar_source_mode !== "supabase") {
       return NextResponse.json({ error: "Room status is editable only in Dashboard calendar mode." }, { status: 409 });
     }
+    if (process.env.NKH_NATIVE_BOOKING_RPC === "true") {
+      const row=await supabaseAdmin<Record<string,unknown>>("rpc/nkh_staff_room_status",{method:"POST",body:{p_property_id:propertyId,p_room_id:roomId,p_status:status,p_actor:session.name}});
+      return NextResponse.json(row);
+    }
     const rows = await supabaseAdmin<Record<string, unknown>[]>(
       `nkh_calendar_rooms?id=eq.${encodeURIComponent(roomId)}&property_id=eq.${encodeURIComponent(propertyId)}`,
       { method: "PATCH", prefer: "return=representation", body: { room_status: status, updated_at: new Date().toISOString() } }

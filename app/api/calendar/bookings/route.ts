@@ -176,6 +176,10 @@ export async function DELETE(request: NextRequest) {
     const id = String(input.id || ""), propertyId = String(input.property_id || "");
     if (!id || !propertyId || !(await editableProperty(propertyId))) return NextResponse.json({ error: "This calendar is not editable." }, { status: 409 });
     const rows = await supabaseAdmin<Existing[]>(`nkh_calendar_bookings?id=eq.${encodeURIComponent(id)}&property_id=eq.${encodeURIComponent(propertyId)}&select=id,booking_group_key,room_name,check_in,check_out,booking_status`);
+    if (process.env.NKH_NATIVE_BOOKING_RPC === "true") {
+      await supabaseAdmin("rpc/nkh_staff_delete_booking",{method:"POST",body:{p_property_id:propertyId,p_booking_id:id,p_actor:session!.name}});
+      return NextResponse.json({success:true});
+    }
     const groupKey = rows[0]?.booking_group_key || id;
     await recordEvent(propertyId, groupKey, id, "Permanently deleted", session!.name);
     await supabaseAdmin(
