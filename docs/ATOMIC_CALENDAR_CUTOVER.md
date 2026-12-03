@@ -1,0 +1,3 @@
+# Atomic calendar cutover (staged)
+
+Service-only SQL primitive; no HTTP endpoint. Requires full typed database rows including non-null/default fields, independently reconciled counts, stable IDs and a complete export. It backs up the existing database cache, rejects invalid allocations and overlaps, replaces rows and changes mode in one transaction. The cache backup is not a backup of Google Sheets. Freeze and drain legacy writers, enable atomic inbound sync and lock mode endpoint before invoking. Never use the existing partial read-only sync payload as a full export. Test on disposable database. No exporter, restore procedure or production execution included.
