@@ -77,6 +77,10 @@ export async function POST(request: NextRequest) {
       const sourceKey = `native:${randomUUID()}`;
       return { property_id: propertyId, source_key: sourceKey, booking_group_key: groupKey, created_by: session.name, created_at: now, ...bookingBody({ ...input, guest_name: isBlock ? "Blocked" : input.guest_name, booking_source: isBlock ? "Blocked" : input.booking_source, booking_status: isBlock ? "Blocked" : input.booking_status }, room, session.name) };
     });
+    if (process.env.NKH_NATIVE_BOOKING_RPC === "true") {
+      const created = await supabaseAdmin<Record<string, unknown>[]>("rpc/nkh_replace_native_booking_group", { method: "POST", body: { p_property_id: propertyId, p_group_key: groupKey, p_rows: rows.map(row => ({ ...row, id: randomUUID() })), p_actor: session.name, p_expected: [] } });
+      return NextResponse.json({ success: true, booking: created[0], allocations: created }, { status: 201 });
+    }
     const created = await supabaseAdmin<Record<string, unknown>[]>("nkh_calendar_bookings", { method: "POST", prefer: "return=representation", body: rows });
     await recordEvent(propertyId, groupKey, String(created[0]?.id || "") || null, isBlock ? "Blocked" : "Created", session.name, { rooms: names, checkIn, checkOut });
     return NextResponse.json({ success: true, booking: created[0], allocations: created }, { status: 201 });
@@ -98,6 +102,10 @@ export async function PATCH(request: NextRequest) {
 
     if (input.action === "cancel") {
       const reason = String(input.reason || "").trim() || "Cancelled by staff";
+      if (process.env.NKH_NATIVE_BOOKING_RPC === "true") {
+        await supabaseAdmin("rpc/nkh_native_calendar_operation", { method: "POST", body: { p_property_id: propertyId, p_action: "cancel", p_booking_id: id, p_room: null, p_status: null, p_actor: session.name, p_reason: reason } });
+        return NextResponse.json({ success: true, status: "Cancelled" });
+      }
       await supabaseAdmin(
         `nkh_calendar_bookings?property_id=eq.${encodeURIComponent(propertyId)}&or=(booking_group_key.eq.${encodeURIComponent(groupKey)},id.eq.${encodeURIComponent(id)})`,
         { method: "PATCH", prefer: "return=minimal", body: { booking_status: "Cancelled", cancelled_at: new Date().toISOString(), cancelled_by: session.name, cancellation_reason: reason, updated_by: session.name, updated_at: new Date().toISOString() } }
@@ -112,6 +120,10 @@ export async function PATCH(request: NextRequest) {
       if (!target) return NextResponse.json({ error: "Target room was not found." }, { status: 400 });
       const collisions = await overlapping(propertyId, original.check_in, original.check_out);
       if (collisions.some(item => item.room_name === targetName && !group.some(member => member.id === item.id))) return NextResponse.json({ error: `${targetName} is unavailable for these dates.` }, { status: 409 });
+      if (process.env.NKH_NATIVE_BOOKING_RPC === "true") {
+        const moved = await supabaseAdmin("rpc/nkh_native_calendar_operation", { method: "POST", body: { p_property_id: propertyId, p_action: "move", p_booking_id: id, p_room: targetName, p_status: null, p_actor: session.name, p_reason: null } });
+        return NextResponse.json(moved);
+      }
       const rows = await supabaseAdmin<Record<string, unknown>[]>(`nkh_calendar_bookings?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", prefer: "return=representation", body: { room_name: target.room_name, room_type: target.room_type, updated_by: session.name, updated_at: new Date().toISOString() } });
       await recordEvent(propertyId, groupKey, id, "Room moved", session.name, { from: original.room_name, to: target.room_name });
       return NextResponse.json(rows[0]);
@@ -126,6 +138,17 @@ export async function PATCH(request: NextRequest) {
     const unavailable = selected.filter(room => collisions.some(item => item.room_name === room.room_name && !groupIds.has(item.id)));
     if (unavailable.length) return NextResponse.json({ error: `Unavailable: ${unavailable.map(room => room.room_name).join(", ")}` }, { status: 409 });
 
+    if (process.env.NKH_NATIVE_BOOKING_RPC === "true") {
+      if (!original.booking_group_key) return NextResponse.json({ error: "Booking group requires migration." }, { status: 409 });
+      const snapshot = await supabaseAdmin<Record<string, unknown>[]>(`nkh_calendar_bookings?property_id=eq.${encodeURIComponent(propertyId)}&booking_group_key=eq.${encodeURIComponent(groupKey)}&select=*&order=id.asc`);
+      if (!snapshot.some(row => row.id === id) || snapshot.some(row => String(row.booking_status).toLowerCase() === "cancelled")) return NextResponse.json({ error: "Booking changed; refresh first." }, { status: 409 });
+      const rows = selected.map(room => {
+        const previous = snapshot.find(row => row.room_name === room.room_name);
+        return { ...previous, id: previous?.id || randomUUID(), source_key: previous?.source_key || `native:${randomUUID()}`, created_by: previous?.created_by || session.name, ...bookingBody(input, room, session.name) };
+      });
+      const results = await supabaseAdmin<Record<string, unknown>[]>("rpc/nkh_replace_native_booking_group", { method: "POST", body: { p_property_id: propertyId, p_group_key: groupKey, p_rows: rows, p_actor: session.name, p_expected: snapshot } });
+      return NextResponse.json({ success: true, booking: results[0], allocations: results });
+    }
     const existingByRoom = new Map(group.map(item => [item.room_name, item]));
     const keepIds: string[] = [], results: Record<string, unknown>[] = [];
     for (const room of selected) {
