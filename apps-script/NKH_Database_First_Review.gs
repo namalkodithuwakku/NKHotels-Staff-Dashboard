@@ -33,3 +33,48 @@ function fetchNKHProjectionForReview(propertyId){
   if(data.snapshot&&String(data.snapshot.propertyId)!==String(propertyId))throw new Error("Property mismatch");
   return data.snapshot;
 }
+
+/**
+ * Non-destructive projection to dedicated database mirror tabs, not legacy calendar cells.
+ * One Apps Script project must own all projection writes. Explicit destination mapping.
+ */
+function runNKHDatabaseMirror(propertyId) {
+  var props=PropertiesService.getScriptProperties();
+  if(props.getProperty("NKH_DATABASE_MIRROR_ENABLED")!=="true")throw new Error("Mirror disabled");
+  var mapping=JSON.parse(props.getProperty("NKH_PROJECTION_DESTINATIONS")||"{}");
+  if(!Object.prototype.hasOwnProperty.call(mapping,propertyId)||typeof mapping[propertyId]!=="string")throw new Error("Destination not configured");
+  var lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000))throw new Error("Projection worker busy");
+  try {
+    var snapshot=fetchNKHProjectionForReview(propertyId);
+    if(!snapshot)return {success:true,pending:false};
+    if(!Array.isArray(snapshot.rooms)||!Array.isArray(snapshot.bookings)||!/^\d+$/.test(String(snapshot.revision)))throw new Error("Invalid snapshot");
+    var ss=SpreadsheetApp.openById(mapping[propertyId]);
+    var prefix="NKH_DB_"+String(snapshot.revision);
+    var roomFields=["id","room_name","room_type","room_status","sort_order"];
+    var bookingFields=["id","booking_group_key","booking_reference","guest_name","room_name","room_type","booking_source","booking_status","check_in","check_out","phone","email","adults","children","children_ages","meal_plan","total_amount","received_amount","currency_code","payment_status","voucher_sent","notes"];
+    function writeVerified(name,fields,rows){
+      var sheet=ss.getSheetByName(name);
+      if(sheet && sheet.getRange("A1").getNote()!=="NKH_DATABASE_MIRROR:"+propertyId)throw new Error("Existing tab not owned by worker");
+      if(!sheet){sheet=ss.insertSheet(name);sheet.getRange("A1").setNote("NKH_DATABASE_MIRROR:"+propertyId);}
+      var values=[fields].concat(rows.map(function(row){
+        if(String(row.property_id)!==String(propertyId))throw new Error("Foreign property row");
+        return fields.map(function(field){var v=row[field];return v==null?"":typeof v==="object"?JSON.stringify(v):String(v);});
+      }));
+      if(sheet.getMaxRows()<values.length)sheet.insertRowsAfter(sheet.getMaxRows(),values.length-sheet.getMaxRows());
+      if(sheet.getMaxColumns()<fields.length)sheet.insertColumnsAfter(sheet.getMaxColumns(),fields.length-sheet.getMaxColumns());
+      sheet.getDataRange().clearContent();
+      var range=sheet.getRange(1,1,values.length,fields.length);
+      range.setNumberFormat("@");
+      // Leading apostrophe prevents formula interpretation, including guest-supplied text.
+      range.setValues(values.map(function(row){return row.map(function(v){return v===""?"":"'"+v;});}));
+      SpreadsheetApp.flush();
+      if(JSON.stringify(range.getDisplayValues())!==JSON.stringify(values))throw new Error("Mirror readback mismatch");
+      if(range.getFormulas().some(function(row){return row.some(Boolean);}))throw new Error("Unexpected formula");
+    }
+    writeVerified(prefix+"_Rooms",roomFields,snapshot.rooms);
+    writeVerified(prefix+"_Bookings",bookingFields,snapshot.bookings);
+    // No acknowledgement: these are review mirrors, not the existing calendar layout.
+    return {success:true,revision:String(snapshot.revision),rooms:snapshot.rooms.length,bookings:snapshot.bookings.length,acknowledged:false};
+  }finally{lock.releaseLock();}
+}
