@@ -1,0 +1,3 @@
+# Staged Owner booking save adapter
+
+Uses existing disabled write flag and TEAM/MASTER property authorization. Converts selected room-night cells into contiguous allocations, preserving gaps. Validates dates, amounts and counts. Calls atomic group replacement RPC. Existing creation metadata is retained from trusted database rows. New group identifiers use random UUIDs. Legacy identifiers require migration. Verify actual form payloads (including children ages and voucher values), booking-wide payment totals versus allocation totals, original status preservation, stale screen edits, idempotency, response compatibility and cross-year allocations before activation. No live changes or tests performed.

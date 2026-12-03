@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "../../../lib/supabaseAdmin";
 
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
   if (!authorized(request)) return fail("Unauthorized",401);
   try {
     const input = await request.json();
-    if (!["data","updateRoomStatus","cancelBooking","moveBookingRoom"].includes(input.action)) return fail("Calendar operation not enabled",503);
+    if (!["data","updateRoomStatus","cancelBooking","moveBookingRoom","saveBooking"].includes(input.action)) return fail("Calendar operation not enabled",503);
     const clientId = str(input.clientId).trim();
     const token = str(input.sessionToken);
     const year = Number(input.year), month = Number(input.month);
@@ -48,6 +48,47 @@ export async function POST(request: NextRequest) {
         if(!room||!["READY","OCCUPIED","DIRTY","CLEANING","NOT_AVAILABLE"].includes(status))return fail("Invalid room status",400);
         const result=await call("room_status",null,room,status,null);
         return NextResponse.json({...result,message:"Room status updated successfully",roomType:str(input.roomType)});
+      }
+      if(input.action==="saveBooking"){
+        const edit=str(input.mode).toLowerCase()==="edit";
+        if(!edit&&!["","add"].includes(str(input.mode).toLowerCase()))return fail("Invalid booking mode",400);
+        const key=edit?str(input.bookingId).trim():`native:${randomUUID()}`;
+        if(!/^[A-Za-z0-9:_-]{1,160}$/.test(key))return fail("Booking identifier requires migration",409);
+        const expected=edit?await supabaseAdmin<Row[]>(`nkh_calendar_bookings?property_id=eq.${pid}&booking_group_key=eq.${encodeURIComponent(key)}&select=*&order=id.asc&limit=1000`):[];
+        if(edit&&(!expected.length||expected.length>=1000||expected.some(b=>str(b.booking_status).toLowerCase()==="cancelled")))return fail("Booking changed; refresh first",409);
+        const valid=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+        const next=(v:string)=>new Date(Date.parse(v)+86400000).toISOString().slice(0,10);
+        const from=str(input.checkIn),to=str(input.checkOut),source=str(input.source)||"FIT",guest=source==="Blocked"?"Blocked":str(input.guest).trim();
+        if(!valid(from)||!valid(to)||from>=to||!guest||guest.length>500)return fail("Invalid booking details",400);
+        let selections:unknown;
+        try{selections=typeof input.selectedRooms==="string"?JSON.parse(input.selectedRooms):input.selectedRooms;}catch{return fail("Invalid room selections",400);}
+        if(!Array.isArray(selections)||!selections.length||selections.length>3660)return fail("Invalid room selections",400);
+        const byRoom=new Map<string,Set<string>>();
+        for(const item of selections){
+          const room=str(item?.room).trim(),date=str(item?.date);
+          if(!room||!valid(date)||date<from||date>=to)return fail("Invalid room-night allocation",400);
+          const dates=byRoom.get(room)||new Set<string>();dates.add(date);byRoom.set(room,dates);
+        }
+        const amount=(v:unknown)=>str(v).trim()===""?null:Number(v);
+        const total=amount(input.totalAmount),received=amount(input.receivedAmount);
+        const adults=Number(input.adults||0),children=Number(input.children||0);
+        if([total,received].some(v=>v!==null&&(!Number.isFinite(v)||v<0))||![adults,children].every(v=>Number.isInteger(v)&&v>=0&&v<=1000))return fail("Invalid payment or guest counts",400);
+        let ages:unknown=input.childrenAges||[];
+        if(typeof ages==="string"){try{ages=JSON.parse(ages);}catch{return fail("Invalid children ages",400);}}
+        if(!Array.isArray(ages)||!ages.every(v=>Number.isInteger(Number(v))&&Number(v)>=0&&Number(v)<=17))return fail("Invalid children ages",400);
+        const rows:Row[]=[];
+        for(const [room,set] of byRoom){
+          const dates=[...set].sort();
+          let start=dates[0],end=next(start);
+          const append=()=>{
+            const previous=expected.find(b=>b.room_name===room&&b.check_in===start&&b.check_out===end);
+            rows.push({id:previous?.id||randomUUID(),source_key:previous?.source_key||`native:${randomUUID()}`,guest_name:guest,room_name:room,booking_source:source,booking_status:source==="Blocked"?"Blocked":"Confirmed",check_in:start,check_out:end,booking_reference:str(input.bookingRef),phone:str(input.phone),email:str(input.email),adults,children,children_ages:(ages as unknown[]).map(Number),meal_plan:str(input.mealPlan),currency_code:str(input.currency)||"USD",total_amount:total,received_amount:received,payment_status:str(input.paymentStatus)||"Pending Details",voucher_sent:["true","yes","sent","1"].includes(str(input.voucherSent).toLowerCase()),notes:str(input.notes),created_by:previous?.created_by||expected[0]?.created_by||username,created_at:previous?.created_at||expected[0]?.created_at||new Date().toISOString()});
+          };
+          for(const date of dates.slice(1)){if(date===end){end=next(date);}else{append();start=date;end=next(date);}}
+          append();
+        }
+        await supabaseAdmin("rpc/nkh_replace_native_booking_group",{method:"POST",body:{p_property_id:pid,p_group_key:key,p_rows:rows,p_actor:username,p_expected:expected}});
+        return NextResponse.json({success:true,message:"Booking saved successfully",bookingId:key,rooms:[...byRoom.keys()],checkIn:from,checkOut:to});
       }
       const key=str(input.bookingId).trim();
       // Restrict filter syntax until a dedicated parameterized resolver is available.
