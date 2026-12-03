@@ -1,0 +1,3 @@
+# Staged spreadsheet export and projection review
+
+The read-only export requires an explicit year manifest matching all year-named tabs, fails on parse errors, and retains raw display values, notes and colors alongside parsed reservations. It returns sensitive data in memory only. Do not log or publicly expose the result. Raw cells must be reconciled independently: the existing parser can merge or split cross-year bookings and omit details. This is not yet the normalized cutover payload. The projection review function fetches a snapshot without writing or acknowledging it. The actual Sheets writer needs verified layout mapping, backups, locking, revision checks and readback verification. Neither function is deployed or tested.
