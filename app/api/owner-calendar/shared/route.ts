@@ -27,16 +27,43 @@ export async function POST(request: NextRequest) {
   if (!authorized(request)) return fail("Unauthorized",401);
   try {
     const input = await request.json();
-    if (input.action !== "data") return fail("Calendar operation not enabled",503);
+    if (!["data","updateRoomStatus","cancelBooking","moveBookingRoom"].includes(input.action)) return fail("Calendar operation not enabled",503);
     const clientId = str(input.clientId).trim();
     const token = str(input.sessionToken);
     const year = Number(input.year), month = Number(input.month);
-    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(clientId) || !token || token.length>256 || !Number.isInteger(year) || year<2000 || year>2100 || !Number.isInteger(month) || month<1 || month>12) return fail("Invalid calendar request",400);
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(clientId) || !token || token.length>256 || (input.action === "data" && (!Number.isInteger(year) || year<2000 || year>2100 || !Number.isInteger(month) || month<1 || month>12))) return fail("Invalid calendar request",400);
     const properties = await supabaseAdmin<Row[]>(`nkh_properties?client_code=eq.${encodeURIComponent(clientId)}&select=id,client_code,property_name&limit=2`);
     if (properties.length!==1) return fail("Hotel access denied",403);
     const p=properties[0], pid=str(p.id);
     const actors=await supabaseAdmin<Row[]>("rpc/nkh_authorize_owner_calendar",{method:"POST",body:{p_token_hash:createHash("sha256").update(token).digest("hex"),p_property_id:pid}});
     if (actors.length!==1) return fail("Session expired or hotel access denied",403);
+    if (input.action !== "data") {
+      if (process.env.NKH_OWNER_CALENDAR_WRITE_ENABLED !== "true") return fail("Calendar writes disabled",503);
+      const actor=actors[0], role=str(actor.role), username=str(actor.username);
+      if (!["CLIENT","TEAM","MASTER"].includes(role)) return fail("Access denied",403);
+      if (input.action !== "updateRoomStatus" && !["TEAM","MASTER"].includes(role)) return fail("Access denied",403);
+      const call=(action:string,bookingId:string|null,room:string|null,status:string|null,reason:string|null)=>supabaseAdmin<Row>("rpc/nkh_native_calendar_operation",{method:"POST",body:{p_property_id:pid,p_action:action,p_booking_id:bookingId,p_room:room,p_status:status,p_actor:username,p_reason:reason}});
+      if(input.action==="updateRoomStatus"){
+        const room=str(input.roomName).trim(),status=str(input.status).toUpperCase().replace(/[ -]+/g,"_");
+        if(!room||!["READY","OCCUPIED","DIRTY","CLEANING","NOT_AVAILABLE"].includes(status))return fail("Invalid room status",400);
+        const result=await call("room_status",null,room,status,null);
+        return NextResponse.json({...result,message:"Room status updated successfully",roomType:str(input.roomType)});
+      }
+      const key=str(input.bookingId).trim();
+      // Restrict filter syntax until a dedicated parameterized resolver is available.
+      if(!/^[A-Za-z0-9:_-]{1,160}$/.test(key))return fail("Booking identifier requires migration",409);
+      const matches=await supabaseAdmin<Row[]>(`nkh_calendar_bookings?property_id=eq.${pid}&booking_group_key=eq.${encodeURIComponent(key)}&booking_status=neq.Cancelled&select=*&limit=1000`);
+      if(!matches.length||matches.length>=1000)return fail("Booking not found or ambiguous",409);
+      if(input.action==="cancelBooking"){
+        await call("cancel",str(matches[0].id),null,null,"Owner Portal cancellation");
+        return NextResponse.json({success:true,message:"Booking cancelled successfully",bookingId:key,cancelledBy:username});
+      }
+      const original=str(input.originalRoom),target=str(input.targetRoom);
+      const candidates=matches.filter(b=>b.room_name===original&&b.check_in===input.checkIn&&b.check_out===input.checkOut&&b.guest_name===input.guest);
+      if(candidates.length!==1||!target||target===original)return fail("Booking changed or room allocation ambiguous",409);
+      await call("move",str(candidates[0].id),target,null,null);
+      return NextResponse.json({success:true,message:"Booking moved successfully",bookingId:key,originalRoom:original,targetRoom:target});
+    }
     const from=`${year}-01-01`,to=`${year+1}-01-01`;
     const [rooms,rows]=await Promise.all([
       supabaseAdmin<Row[]>(`nkh_calendar_rooms?property_id=eq.${pid}&select=room_name,room_type,room_status&order=sort_order.asc,room_name.asc`),

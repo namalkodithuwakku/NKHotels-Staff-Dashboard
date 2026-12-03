@@ -1,0 +1,3 @@
+# Staged Owner write adapter
+
+Separate disabled-by-default NKH_OWNER_CALENDAR_WRITE_ENABLED flag. Session/property grant required; CLIENT may update room status, TEAM/MASTER may cancel and move. Only simple stable group identifiers are accepted; legacy identifiers require migration. Move checks allocation dates and guest before RPC, but a concurrent change between lookup and RPC remains possible. Cancellation retains history rather than deleting rows. Validate legacy response compatibility and add transactional expected-version checks before activation. Save/edit remains disabled. No production configuration changed.
