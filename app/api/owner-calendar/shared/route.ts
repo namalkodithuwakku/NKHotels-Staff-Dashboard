@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "../../../lib/supabaseAdmin";
+import { verifyLegacyOwnerSession } from "../../../lib/legacyOwnerSession";
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) => String(v ?? "");
@@ -37,6 +38,10 @@ export async function POST(request: NextRequest) {
     const p=properties[0], pid=str(p.id);
     const actors=await supabaseAdmin<Row[]>("rpc/nkh_authorize_owner_calendar",{method:"POST",body:{p_token_hash:createHash("sha256").update(token).digest("hex"),p_property_id:pid}});
     if (actors.length!==1) return fail("Session expired or hotel access denied",403);
+    if (process.env.NKH_OWNER_LEGACY_SESSION_VERIFY !== "true") return fail("Legacy session verification not configured",503);
+    const legacy = await verifyLegacyOwnerSession(token,clientId);
+    if (!legacy || legacy.username.toUpperCase()!==str(actors[0].username).toUpperCase() || legacy.role!==str(actors[0].role)) return fail("Session expired or hotel access denied",403);
+
     if (input.action !== "data") {
       if (process.env.NKH_OWNER_CALENDAR_WRITE_ENABLED !== "true") return fail("Calendar writes disabled",503);
       const actor=actors[0], role=str(actor.role), username=str(actor.username);

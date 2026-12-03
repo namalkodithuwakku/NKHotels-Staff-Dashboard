@@ -1,0 +1,3 @@
+# Legacy session verification
+
+Shared API now requires both local hashed session grants and live legacy resumeSession verification. Configure NKH_OWNER_LEGACY_SESSION_VERIFY=true and NKH_OWNER_LEGACY_SESSION_URL to the exact trusted Apps Script deployment. Fail closed on errors, revoked sessions, mismatched roles or inactive/blocked properties. Existing GET protocol places token in query string; avoid logging URLs and replace with authenticated POST in future. No password migration. This does not provision local accounts or sessions; secure provisioning is still required. Live verification adds latency and depends on Apps Script availability. Not deployed or tested.
