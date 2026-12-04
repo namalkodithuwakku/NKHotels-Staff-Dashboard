@@ -12,6 +12,12 @@ export async function POST(request: NextRequest) {
     const mode = input.mode === "supabase" ? "supabase" : "google_sheet";
     if (!propertyId) return NextResponse.json({ error: "Property is required." }, { status: 400 });
 
+    // Legacy mode switching deletes calendar rows; never allow it by default.
+    // Use the separately reviewed transactional cutover for database-first migration.
+    if (process.env.NKH_ENABLE_LEGACY_CALENDAR_MODE_SWITCH !== "true") {
+      return NextResponse.json({ error: "Legacy calendar source switching is disabled. Use the reviewed migration cutover." }, { status: 409 });
+    }
+
     if (process.env.NKH_DATABASE_FIRST_MIGRATION_LOCK === "true") {
       return NextResponse.json({ error: "Calendar source changes are locked during database-first migration." }, { status: 409 });
     }
