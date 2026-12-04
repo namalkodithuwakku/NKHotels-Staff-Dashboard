@@ -1,26 +1,35 @@
-# Verified Supabase foundation — 4 December 2026
+# Supabase database-first verification — 2026-12-04
 
-Supabase project: `qzdhgmstpozoclrnkmuh` (N K Hotel OS Project).
+**Production project:** `qzdhgmstpozoclrnkmuh`. The actual hotel inventory source is `public.os_property_room_types`, **not** `public.os_room_types`. The prior foundation note describing room IDs as orphaned was incorrect.
 
-Applied directly to Supabase, with successful post-migration counts:
+## Live source correction and audited import
 
-- Private migration snapshot: `nkh_migration.source_snapshots`, 1 property, 10 rooms, 7 bookings, 1 legacy type.
-- Private preview: `nkh_migration.*_preview`.
-- Six new `public.nkh_*` core tables for properties, room types, rooms, bookings, sync state and events; all with RLS and no `anon` or `authenticated` direct table privileges.
-- Dormant copy: Queens Beach Hotel (NKH001), 10 rooms, 7 bookings. `nkh_properties.client_status='Inactive'`, `calendar_source_mode='google_sheet'`, and `calendar_sheet_code IS NULL`. Neither portal has been switched.
-- Existing `public.os_*` data remains untouched.
-- Legacy Apps Script and original Google Sheets are untouched.
+- Queens Beach Hotel `NKH001` has two valid `os_property_room_types` rows: `DBL` Deluxe Double Room (6 rooms), and `TPL` Deluxe Triple Room (4 rooms). All 10 `os_rooms.room_type_id` values resolve and all 7 `os_calendar_bookings.room_type_id` values resolve.
+- Transactional migration `map_queens_beach_valid_room_types_20261204` created matching `nkh_room_types` records and assigned names and type UUIDs to all 10 imported `nkh_calendar_rooms` records.
+- Original `os_room_types` Standard Room exists, with zero associated rooms. The copied standard type is retained inactive and was not deleted.
+- Cross-check after migration: 0 unresolved room types; 7/7 original bookings match their `nkh_calendar_bookings` copies on ID, group, stay dates, room, guest, payment fields. 10/10 room IDs match.
+- Queens Beach remains `Inactive`, calendar mode `google_sheet`, and `calendar_sheet_code IS NULL`. Therefore it is **not** exposed in active property calendars and neither portal was switched.
+- Legacy Sheets, Apps Script, and `os_*` tables were untouched.
 
-## Important unresolved source inconsistency
+## Database functions installed and tested
 
-The `os_rooms` table references two missing `os_room_types` IDs (4 + 6 rooms). Its single surviving type ("Standard Room") is associated with zero rooms. All ten copied `nkh_calendar_rooms.room_type_id` fields are therefore NULL. Seven rooms have no reliable type label; no type was invented. Existing booking labels were copied where available. The full original records, including orphan IDs, remain in `os_*` and the private snapshots.
+Applied additive service-only functions from:
+- `20261203092000_native_booking_group_rpc.sql`
+- `20261203093000_native_calendar_operations_rpc.sql`
+- `20261203103000_staff_remaining_operations.sql`
 
-Do NOT mark the property Active, enable `supabase` calendar mode, or set a sheet ID until room types and a complete Google Sheets reservation export have been reconciled. Live sheet contents have not been read or reconciled. A missing reservation in the existing `os_calendar_bookings` cannot be assumed absent from Google Sheets.
+Tested rejection of write operations for dormant hotel and verified that `anon` and `authenticated` do not have direct EXECUTE grants for the native booking functions. Temporary write tests for booking creation, room status, cancellation and deletion were run in nested rollback-only database transactions. Verified no retained test bookings/events; baseline remains 7 bookings and 0 events.
 
-## Mode-switch guard
+**Not tested:** simultaneous real client requests, application route compatibility, Supabase REST exposure on active credentials, Owner identity provisioning, complete historical Google Sheet inventory, production cutover. No flags have been switched.
 
-The legacy `/api/calendar/mode` route formerly deleted and regenerated rooms/bookings before changing modes. It now requires explicit `NKH_ENABLE_LEGACY_CALENDAR_MODE_SWITCH=true` in addition to any prior guard. **Do not enable this flag for database-first migration.** Use the separately reviewed atomic cutover after verification.
+## Security review
 
-## Remaining
+Supabase advisor reported RLS-enabled/no-policy info findings on the six new server-only tables; this is intentional because browser-role direct grants are revoked and all application access is via service-role server APIs. Advisor also reported existing unrelated `SECURITY DEFINER` RPC warnings on `public.os_*` and other functions. Do not change these without reviewing existing application dependencies.
 
-Confirm complete source calendar inventory and room-type mapping; compare row-level fields including currency, occupancy and payment; install and test transactional RPCs; audit Owner login/auth integration; complete asynchronous Sheets projection but do not write to Sheets until explicitly approved; test preview and then cut over.
+## Next safe actions
+
+1. Validate all source bookings against all year tabs of the untouched original Sheets through **read-only** export if approved; no write to Sheets.
+2. Review Owner Portal login/session verification vs database grants and decide reliable low-latency authorization.
+3. Complete / test DB-mode RPC routes and read responses with API integration checks.
+4. Configure a preview-only cutover after all reservations and room types reconcile.
+5. Explicit approval before enabling Google Sheets background writer or production source change.
